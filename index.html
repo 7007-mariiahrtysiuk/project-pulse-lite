@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Project Pulse – Zero‑Install</title>
+  <!-- React via CDN + in‑browser JSX compile -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    :root { --bg:#f8fafc; --fg:#0f172a; --card:#ffffff; --muted:#64748b; --line:#e2e8f0; --accent:#0f172a; }
+    :root.dark { --bg:#0b1220; --fg:#e5e7eb; --card:#0f172a; --muted:#94a3b8; --line:#1f2937; --accent:#e5e7eb; }
+    *{box-sizing:border-box} body{margin:0;font:16px/1.4 system-ui,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:var(--fg)}
+    header{position:sticky;top:0;backdrop-filter:saturate(1.2) blur(6px);background:color-mix(in oklab, var(--card), transparent 25%);border-bottom:1px solid var(--line)}
+    .wrap{max-width:1100px;margin:0 auto;padding:16px}
+    .btn{padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);cursor:pointer}
+    .btn.primary{background:var(--accent);color:var(--bg);border-color:transparent}
+    .grid{display:grid;gap:16px}
+    @media(min-width:900px){.layout{grid-template-columns:300px 1fr}}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+    .row{display:flex;gap:8px;align-items:center}
+    .right{margin-left:auto}
+    input,select,textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg)}
+    textarea{min-height:80px}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+    .muted{color:var(--muted)}
+    .progress{height:8px;background:var(--line);border-radius:999px;overflow:hidden}
+    .bar{height:100%;background:linear-gradient(90deg,#22c55e,#3b82f6)}
+    .kanban{display:grid;gap:16px}
+    @media(min-width:900px){.kanban{grid-template-columns:repeat(3,1fr)}}
+    .column{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+    .task{background:color-mix(in oklab, var(--card), transparent 10%);border:1px solid var(--line);border-radius:12px;padding:12px}
+    footer{padding:32px 0;text-align:center;color:var(--muted)}
+    .badge{font-size:12px;padding:3px 8px;border-radius:999px;border:1px solid var(--line)}
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    function uid(){ return Math.random().toString(36).slice(2,10); }
+    const HEALTH = [{key:'on',label:'On Track'},{key:'risk',label:'At Risk'},{key:'off',label:'Off Track'}];
+    const STATES = [{key:'todo',label:'Todo'},{key:'inprogress',label:'In Progress'},{key:'done',label:'Done'}];
+
+    const DEFAULT = [{
+      id: uid(),
+      name: 'AI Pilot – Translation Workflow', owner: 'Mariia H.', client: 'Samsung Canada',
+      start: new Date().toISOString().slice(0,10), end: '2025-11-30', health: 'on', notes: 'NMT vs LLM pilot; weekly sync Tue',
+      milestones: [
+        { id: uid(), name: 'Setup', manual: true, percent: 100, tasks:[
+          { id: uid(), name:'Access + credentials', owner:'IT', due:'2025-10-05', state:'done', blocker:'' },
+          { id: uid(), name:'Data sampling', owner:'PM', due:'2025-10-07', state:'done', blocker:'' },
+        ]},
+        { id: uid(), name: 'Pilot Test', manual: false, percent: 50, tasks:[
+          { id: uid(), name:'Run LLM v1 eval', owner:'Aliya', due:'2025-10-10', state:'done', blocker:'' },
+          { id: uid(), name:'Run NMT baseline', owner:'Catherine', due:'2025-10-12', state:'inprogress', blocker:'capacity' },
+          { id: uid(), name:'Client review pack', owner:'PM', due:'2025-10-13', state:'todo', blocker:'depends on baseline' },
+        ]},
+        { id: uid(), name: 'Evaluation', manual: false, percent: 0, tasks:[] },
+      ],
+      updates:[{ id: uid(), when:new Date().toISOString(), status:'on', summary:'Kickoff complete; creds approved; LLM v1 promising.', next:'Finish NMT baseline; prep side-by-side.' }]
+    }];
+
+    function useStore(key, initial){
+      const [v,setV] = useState(()=>{ try{ const x=localStorage.getItem(key); return x?JSON.parse(x):initial }catch{return initial} });
+      useEffect(()=>{ try{ localStorage.setItem(key, JSON.stringify(v)); }catch{} },[key,v]);
+      return [v,setV];
+    }
+
+    const pct = tasks => tasks.length? Math.round(tasks.filter(t=> (t.state||'todo')==='done').length / tasks.length * 100) : 0;
+
+    function Progress({value}){ return <div className="progress"><div className="bar" style={{width: Math.max(0,Math.min(100,value||0))+'%'}}/></div> }
+    function Section({title, right, children}){ return <div className="card"><div className="row"><h2 style={{margin:0}}>{title}</h2><div className="right">{right}</div></div>{children}</div> }
+
+    function App(){
+      const params = new URLSearchParams(window.location.search);
+      const share = params.get('share');
+      const snapshot = share? (()=>{ try{return JSON.parse(decodeURIComponent(escape(atob(share)))).project}catch{return null} })() : null;
+      const readOnly = !!snapshot;
+
+      const [theme,setTheme] = useStore('pp.theme','light');
+      useEffect(()=>{ document.documentElement.classList.toggle('dark', theme==='dark'); },[theme]);
+
+      const [projects,setProjects] = useStore('pp.projects', snapshot? [snapshot] : DEFAULT);
+      const [activeId,setActiveId] = useStore('pp.active', projects[0]?.id);
+      const [query,setQuery] = useState('');
+      const [view,setView] = useStore('pp.view','details');
+
+      const filtered = useMemo(()=>{
+        if(!query) return projects;
+        const q=query.toLowerCase();
+        return projects.filter(p=> [p.name,p.client,p.owner,p.notes].filter(Boolean).some(v=>v.toLowerCase().includes(q)));
+      },[projects,query]);
+
+      const active = useMemo(()=> filtered.find(p=>p.id===activeId) || filtered[0], [filtered,activeId]);
+      useEffect(()=>{ if(!projects.find(p=>p.id===activeId) && projects[0]) setActiveId(projects[0].id); },[projects]);
+
+      const overall = useMemo(()=>{
+        if(!active?.milestones?.length) return 0;
+        const vals = active.milestones.map(m=> m.manual? m.percent : pct(m.tasks||[]));
+        return Math.round(vals.reduce((a,b)=>a+b,0)/vals.length);
+      },[active]);
+
+      function updateProject(patch){ if(readOnly) return; setProjects(ps=> ps.map(p=> p.id===active.id? {...p,...patch}:p)); }
+      function addProject(){ if(readOnly) return; const p={id:uid(), name:'New Project', owner:'', client:'', start:new Date().toISOString().slice(0,10), end:'', health:'on', notes:'', milestones:[], updates:[]}; setProjects(ps=>[p,...ps]); setActiveId(p.id); }
+      function addMilestone(){ if(readOnly) return; const m={id:uid(), name:'New Milestone', manual:false, percent:0, tasks:[]}; updateProject({milestones:[m,...(active.milestones||[])]}); }
+      function setMilestone(id,patch){ if(readOnly) return; updateProject({milestones: active.milestones.map(m=> m.id===id? {...m,...patch}:m)}); }
+      function addTask(mid){ if(readOnly) return; const t={id:uid(), name:'New Task', owner:'', due:'', state:'todo', blocker:''}; updateProject({milestones: active.milestones.map(m=> m.id===mid? {...m, tasks:[...(m.tasks||[]), t]}:m)}); }
+      function setTask(mid,tid,patch){ if(readOnly) return; updateProject({milestones: active.milestones.map(m=> m.id===mid? {...m, tasks: m.tasks.map(t=> t.id===tid? {...t,...patch}:t)}:m)}); }
+      function addUpdate(){ if(readOnly) return; updateProject({updates:[{id:uid(), when:new Date().toISOString(), status:active.health, summary:'', next:''}, ...(active.updates||[])]}); }
+      function removeUpdate(id){ if(readOnly) return; updateProject({updates: active.updates.filter(u=>u.id!==id)}); }
+
+      const tasksFlat = useMemo(()=>{
+        if(!active?.milestones) return [];
+        const out=[]; active.milestones.forEach(m=> (m.tasks||[]).forEach(t=> out.push({...t, milestoneId:m.id, milestoneName:m.name}))); return out;
+      },[active]);
+
+      function copyShare(){ if(!active) return; const payload=btoa(unescape(encodeURIComponent(JSON.stringify({v:1, project:active})))); const url=`${location.origin}${location.pathname}?share=${payload}`; navigator.clipboard?.writeText(url); alert('Read-only link copied!'); }
+
+      return (
+        <>
+          <header>
+            <div className="wrap row">
+              <strong>Project Pulse</strong>
+              <span className="muted">&nbsp;– PM progress tracker</span>
+              {readOnly && <span className="badge" style={{marginLeft:8}}>Read-only snapshot</span>}
+              <div className="right row" style={{gap:8}}>
+                <button className="btn" onClick={()=> setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?'Light Mode':'Dark Mode'}</button>
+                <button className="btn" onClick={()=> setView(view==='details'?'kanban':'details')}>{view==='details'?'Kanban':'Details'}</button>
+                <button className="btn primary" onClick={copyShare}>Share Link</button>
+                {!readOnly && <button className="btn" onClick={addProject}>New Project</button>}
+              </div>
+            </div>
+          </header>
+
+          <main className="wrap grid layout" style={{marginTop:16}}>
+            <aside className="grid" style={{alignContent:'start'}}>
+              <div className="card">
+                <div className="row"><h3 style={{margin:0}}>Projects</h3><div className="right"/></div>
+                <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search…" style={{marginTop:8}} />
+                <div style={{maxHeight: '60vh', overflow:'auto', marginTop:12, display:'grid', gap:8}}>
+                  {filtered.map(p=>{
+                    const vals = (p.milestones||[]).map(m=> m.manual? m.percent : pct(m.tasks||[]));
+                    const prog = vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length) : 0;
+                    return (
+                      <div key={p.id} className="card" style={{cursor:'pointer', padding:12}} onClick={()=>setActiveId(p.id)}>
+                        <div className="row">
+                          <div style={{fontWeight:600,flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{p.name}</div>
+                          <span className="pill">{HEALTH.find(h=>h.key===p.health)?.label}</span>
+                        </div>
+                        <div style={{marginTop:8}}><Progress value={prog} /></div>
+                        <div className="muted" style={{fontSize:12, marginTop:4}}>{prog}% • {p.client||'—'}</div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </aside>
+
+            <section className="grid" style={{alignContent:'start'}}>
+              {active ? (
+                <>
+                  {view==='details' ? (
+                    <>
+                      <Section title="Project Overview" right={
+                        <select disabled={readOnly} value={active.health} onChange={e=>updateProject({health:e.target.value})} style={{width:160}}>
+                          {HEALTH.map(h=> <option key={h.key} value={h.key}>{h.label}</option>)}
+                        </select>
+                      }>
+                        <div className="grid" style={{gridTemplateColumns:'1fr 1fr'}}>
+                          <div className="grid" style={{gap:8}}>
+                            <label>Name<input disabled={readOnly} value={active.name} onChange={e=>updateProject({name:e.target.value})}/></label>
+                            <label>Client<input disabled={readOnly} value={active.client||''} onChange={e=>updateProject({client:e.target.value})}/></label>
+                            <label>Owner<input disabled={readOnly} value={active.owner||''} onChange={e=>updateProject({owner:e.target.value})}/></label>
+                          </div>
+                          <div className="grid" style={{gap:8}}>
+                            <label>Dates
+                              <div className="row" style={{gap:8}}>
+                                <input disabled={readOnly} type="date" value={active.start||''} onChange={e=>updateProject({start:e.target.value})}/>
+                                <input disabled={readOnly} type="date" value={active.end||''} onChange={e=>updateProject({end:e.target.value})}/>
+                              </div>
+                            </label>
+                            <label>Notes<textarea disabled={readOnly} value={active.notes||''} onChange={e=>updateProject({notes:e.target.value})}/></label>
+                          </div>
+                        </div>
+                        <div style={{marginTop:8}} className="row">
+                          <div style={{fontWeight:600}}>Overall Progress</div>
+                          <span className="pill">{HEALTH.find(h=>h.key===active.health)?.label}</span>
+                          <div className="muted">{overall}%</div>
+                        </div>
+                        <div style={{marginTop:8}}><Progress value={overall} /></div>
+                      </Section>
+
+                      <Section title="Milestones" right={!readOnly && <button className="btn primary" onClick={addMilestone}>Add Milestone</button>}>
+                        <div className="grid">
+                          {(active.milestones||[]).map(m=>{
+                            const computed = pct(m.tasks||[]);
+                            const current = m.manual? m.percent : computed;
+                            return (
+                              <div key={m.id} className="card">
+                                <div className="row" style={{gap:8}}>
+                                  <input disabled={readOnly} value={m.name} onChange={e=>setMilestone(m.id,{name:e.target.value})} />
+                                  <label className="row" style={{gap:6}}>
+                                    <input disabled={readOnly} type="checkbox" checked={m.manual} onChange={e=>setMilestone(m.id,{manual:e.target.checked})} /> Manual %
+                                  </label>
+                                  <input disabled={readOnly || !m.manual} type="number" min="0" max="100" value={m.manual? m.percent : current} onChange={e=>setMilestone(m.id,{percent:Number(e.target.value), manual:true})} style={{width:90}} />
+                                </div>
+                                <div style={{marginTop:8}}><Progress value={current} /></div>
+
+                                <div style={{marginTop:12}} className="row">
+                                  <div style={{fontWeight:600}}>Tasks</div>
+                                  {!readOnly && <button className="btn" onClick={()=>addTask(m.id)}>Add Task</button>}
+                                </div>
+                                <div className="grid" style={{gridTemplateColumns:'1fr 1fr', gap:8, marginTop:8}}>
+                                  {(m.tasks||[]).map(t=> (
+                                    <div key={t.id} className="task">
+                                      <div className="row" style={{gap:8}}>
+                                        <input disabled={readOnly} value={t.name} onChange={e=>setTask(m.id,t.id,{name:e.target.value})} />
+                                      </div>
+                                      <div className="grid" style={{gridTemplateColumns:'1fr 1fr 1fr 1fr', gap:8, marginTop:8}}>
+                                        <input disabled={readOnly} placeholder="Owner" value={t.owner||''} onChange={e=>setTask(m.id,t.id,{owner:e.target.value})}/>
+                                        <input disabled={readOnly} type="date" value={t.due||''} onChange={e=>setTask(m.id,t.id,{due:e.target.value})}/>
+                                        <input disabled={readOnly} placeholder="Blocker" value={t.blocker||''} onChange={e=>setTask(m.id,t.id,{blocker:e.target.value})}/>
+                                        <select disabled={readOnly} value={t.state||'todo'} onChange={e=>setTask(m.id,t.id,{state:e.target.value})}>
+                                          {STATES.map(s=> <option key={s.key} value={s.key}>{s.label}</option>)}
+                                        </select>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </Section>
+
+                      <Section title="Updates" right={!readOnly && <button className="btn primary" onClick={addUpdate}>Add Update</button>}>
+                        <div className="grid">
+                          {(active.updates||[]).map(u=> (
+                            <div key={u.id} className="card">
+                              <div className="row">
+                                <div className="muted" style={{fontSize:12}}>{new Date(u.when).toLocaleString()}</div>
+                                <div className="right row" style={{gap:8}}>
+                                  <select disabled={readOnly} value={u.status} onChange={e=>setProjects(ps=> ps.map(p=> p.id===active.id? {...p, updates: p.updates.map(x=> x.id===u.id? {...x, status:e.target.value}:x)}:p))}>
+                                    {HEALTH.map(h=> <option key={h.key} value={h.key}>{h.label}</option>)}
+                                  </select>
+                                  {!readOnly && <button className="btn" onClick={()=>removeUpdate(u.id)}>Delete</button>}
+                                </div>
+                              </div>
+                              <div className="grid" style={{gridTemplateColumns:'1fr 1fr', gap:8, marginTop:8}}>
+                                <textarea disabled={readOnly} placeholder="Summary" value={u.summary||''} onChange={e=>setProjects(ps=> ps.map(p=> p.id===active.id? {...p, updates: p.updates.map(x=> x.id===u.id? {...x, summary:e.target.value}:x)}:p))} />
+                                <textarea disabled={readOnly} placeholder="Next steps" value={u.next||''} onChange={e=>setProjects(ps=> ps.map(p=> p.id===active.id? {...p, updates: p.updates.map(x=> x.id===u.id? {...x, next:e.target.value}:x)}:p))} />
+                              </div>
+                            </div>
+                          ))}
+                          {(!active.updates||!active.updates.length) && <div className="muted">No updates yet.</div>}
+                        </div>
+                      </Section>
+                    </>
+                  ) : (
+                    <Section title="Kanban">
+                      <div className="kanban">
+                        {STATES.map(col=> (
+                          <div className="column" key={col.key}>
+                            <div className="row" style={{justifyContent:'space-between'}}>
+                              <div style={{fontWeight:600}}>{col.label}</div>
+                            </div>
+                            <div className="grid" style={{gap:8, marginTop:8}}>
+                              {tasksFlat.filter(t=> (t.state||'todo')===col.key).map(t=> (
+                                <div key={t.id} className="task">
+                                  <div style={{fontWeight:600}}>{t.name}</div>
+                                  <div className="muted" style={{fontSize:12, marginTop:4}}>{t.milestoneName} • {t.owner||'Unassigned'} • {t.due||'No due'}</div>
+                                  {!readOnly && (
+                                    <div className="row" style={{marginTop:8, justifyContent:'space-between'}}>
+                                      <select value={t.state||'todo'} onChange={e=>setTask(t.milestoneId, t.id, {state:e.target.value})}>
+                                        {STATES.map(s=> <option key={s.key} value={s.key}>{s.label}</option>)}
+                                      </select>
+                                      <button className="btn" onClick={()=>{ setView('details'); }}>Open</button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </Section>
+                  )}
+
+                  <Section title="Share/Reporting Tips">
+                    <ul>
+                      <li><b>Share Link</b> copies a read-only URL for the current project.</li>
+                      <li><b>Dark Mode</b> is remembered on your device.</li>
+                      <li>All data saves in your browser (local only).</li>
+                    </ul>
+                  </Section>
+                </>
+              ) : <div className="muted">Create a project to begin.</div>}
+            </section>
+          </main>
+
+          <footer>
+            Built with ❤ – Project Pulse (Zero‑Install)
+          </footer>
+        </>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App/>);
+  </script>
+</body>
+</html>
